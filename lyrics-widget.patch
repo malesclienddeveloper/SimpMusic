@@ -1,0 +1,453 @@
+diff --git a/androidApp/src/main/AndroidManifest.xml b/androidApp/src/main/AndroidManifest.xml
+index 17df37e..7371b31 100644
+--- a/androidApp/src/main/AndroidManifest.xml
++++ b/androidApp/src/main/AndroidManifest.xml
+@@ -417,6 +417,16 @@
+                 android:name="android.appwidget.provider"
+                 android:resource="@xml/insights_widget_info" />
+         </receiver>
++        <receiver android:name=".ui.widget.LyricsWidgetReceiver"
++            android:label="@string/widget_lyrics_label"
++            android:exported="true">
++            <intent-filter>
++                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
++            </intent-filter>
++            <meta-data
++                android:name="android.appwidget.provider"
++                android:resource="@xml/lyrics_widget_info" />
++        </receiver>
+     </application>
+ 
+ </manifest>
+\ No newline at end of file
+diff --git a/androidApp/src/main/java/com/maxrave/simpmusic/ui/widget/LyricsWidget.kt b/androidApp/src/main/java/com/maxrave/simpmusic/ui/widget/LyricsWidget.kt
+new file mode 100644
+index 0000000..1d492ee
+--- /dev/null
++++ b/androidApp/src/main/java/com/maxrave/simpmusic/ui/widget/LyricsWidget.kt
+@@ -0,0 +1,210 @@
++package com.maxrave.simpmusic.ui.widget
++
++import android.content.Context
++import androidx.compose.runtime.collectAsState
++import androidx.compose.runtime.getValue
++import androidx.compose.runtime.remember
++import androidx.compose.ui.graphics.Color
++import androidx.compose.ui.unit.dp
++import androidx.compose.ui.unit.sp
++import androidx.glance.GlanceId
++import androidx.glance.GlanceModifier
++import androidx.glance.GlanceTheme
++import androidx.glance.LocalSize
++import androidx.glance.action.actionStartActivity
++import androidx.glance.action.clickable
++import androidx.glance.appwidget.GlanceAppWidget
++import androidx.glance.appwidget.GlanceAppWidgetManager
++import androidx.glance.appwidget.SizeMode
++import androidx.glance.appwidget.provideContent
++import androidx.glance.background
++import androidx.glance.layout.Alignment
++import androidx.glance.layout.Column
++import androidx.glance.layout.Spacer
++import androidx.glance.layout.fillMaxSize
++import androidx.glance.layout.fillMaxWidth
++import androidx.glance.layout.height
++import androidx.glance.layout.padding
++import androidx.glance.text.FontWeight
++import androidx.glance.text.Text
++import androidx.glance.text.TextAlign
++import androidx.glance.text.TextStyle
++import androidx.glance.unit.ColorProvider
++import com.maxrave.common.Config
++import com.maxrave.simpmusic.MainActivity
++import com.maxrave.simpmusic.R
++import com.maxrave.simpmusic.viewModel.SharedViewModel
++import kotlinx.coroutines.CoroutineScope
++import kotlinx.coroutines.Job
++import kotlinx.coroutines.flow.Flow
++import kotlinx.coroutines.flow.combine
++import kotlinx.coroutines.flow.distinctUntilChanged
++import kotlinx.coroutines.launch
++import org.koin.core.component.KoinComponent
++import org.koin.core.component.inject
++import org.koin.core.qualifier.named
++
++/**
++ * Home screen widget that shows the lyric line being sung, with the line before and after it.
++ *
++ * It re-renders only when the sung line changes (see [LyricsWidgetState]), never per playback
++ * tick, which is what keeps a live widget affordable. Tapping it opens the app.
++ */
++class LyricsWidget :
++    GlanceAppWidget(),
++    KoinComponent {
++    // Exact: the layout adapts to the granted size (one line when short, three when tall).
++    override val sizeMode: SizeMode = SizeMode.Exact
++
++    private val sharedViewModel by inject<SharedViewModel>()
++    private val serviceScope by inject<CoroutineScope>(named(Config.SERVICE_SCOPE))
++
++    private fun stateFlow(): Flow<LyricsWidgetState> =
++        combine(
++            sharedViewModel.nowPlayingScreenData,
++            sharedViewModel.timeline,
++            sharedViewModel.getLyricsOffsetMs(),
++        ) { screen, timeline, offsetMs ->
++            buildLyricsWidgetState(screen, timeline, offsetMs)
++        }.distinctUntilChanged()
++
++    override suspend fun provideGlance(
++        context: Context,
++        id: GlanceId,
++    ) {
++        ensureWatcher(context)
++
++        provideContent {
++            GlanceTheme {
++                val state by remember { stateFlow() }.collectAsState(initial = LyricsWidgetState.EMPTY)
++                Content(context, state)
++            }
++        }
++    }
++
++    @androidx.compose.runtime.Composable
++    private fun Content(
++        context: Context,
++        state: LyricsWidgetState,
++    ) {
++        val compact = LocalSize.current.height < 100.dp
++        val white = ColorProvider(Color.White)
++        val dim = ColorProvider(Color.White.copy(alpha = 0.45f))
++        val soft = ColorProvider(Color.White.copy(alpha = 0.65f))
++
++        Column(
++            modifier =
++                GlanceModifier
++                    .fillMaxSize()
++                    .background(ColorProvider(Color(0xFF121212)))
++                    .padding(horizontal = 16.dp, vertical = 12.dp)
++                    .clickable(actionStartActivity<MainActivity>(), rippleOverride = R.drawable.no_ripple),
++            verticalAlignment = Alignment.CenterVertically,
++            horizontalAlignment = Alignment.Start,
++        ) {
++            when (state.mode) {
++                LyricsWidgetState.Mode.NO_SONG ->
++                    Message(context.getString(R.string.widget_lyrics_no_song), soft)
++                LyricsWidgetState.Mode.NO_LYRICS ->
++                    Message(context.getString(R.string.widget_lyrics_none), soft, state)
++                LyricsWidgetState.Mode.UNSYNCED ->
++                    Message(context.getString(R.string.widget_lyrics_unsynced), soft, state)
++                LyricsWidgetState.Mode.SYNCED -> {
++                    if (!compact) {
++                        Text(
++                            text = listOf(state.title, state.artist).filter { it.isNotBlank() }.joinToString(" · "),
++                            style = TextStyle(color = dim, fontSize = 11.sp),
++                            maxLines = 1,
++                            modifier = GlanceModifier.fillMaxWidth(),
++                        )
++                        Spacer(GlanceModifier.height(6.dp))
++                        state.previous?.let {
++                            Text(
++                                text = it,
++                                style = TextStyle(color = dim, fontSize = 13.sp, textAlign = TextAlign.Start),
++                                maxLines = 1,
++                                modifier = GlanceModifier.fillMaxWidth(),
++                            )
++                            Spacer(GlanceModifier.height(4.dp))
++                        }
++                    }
++                    Text(
++                        text = state.current.orEmpty(),
++                        style =
++                            TextStyle(
++                                color = white,
++                                fontSize = if (compact) 16.sp else 19.sp,
++                                fontWeight = FontWeight.Bold,
++                                textAlign = TextAlign.Start,
++                            ),
++                        maxLines = if (compact) 2 else 3,
++                        modifier = GlanceModifier.fillMaxWidth(),
++                    )
++                    if (!compact) {
++                        state.next?.let {
++                            Spacer(GlanceModifier.height(4.dp))
++                            Text(
++                                text = it,
++                                style = TextStyle(color = soft, fontSize = 13.sp, textAlign = TextAlign.Start),
++                                maxLines = 1,
++                                modifier = GlanceModifier.fillMaxWidth(),
++                            )
++                        }
++                    }
++                }
++            }
++        }
++    }
++
++    @androidx.compose.runtime.Composable
++    private fun Message(
++        text: String,
++        color: ColorProvider,
++        state: LyricsWidgetState? = null,
++    ) {
++        state?.takeIf { it.title.isNotBlank() }?.let {
++            Text(
++                text = it.title,
++                style = TextStyle(color = ColorProvider(Color.White), fontSize = 15.sp, fontWeight = FontWeight.Bold),
++                maxLines = 1,
++                modifier = GlanceModifier.fillMaxWidth(),
++            )
++            Spacer(GlanceModifier.height(4.dp))
++        }
++        Text(
++            text = text,
++            style = TextStyle(color = color, fontSize = 13.sp),
++            maxLines = 2,
++            modifier = GlanceModifier.fillMaxWidth(),
++        )
++    }
++
++    /**
++     * One collector for the whole process (not one per provideGlance call): it pushes a new
++     * render to every placed widget each time the state changes, and stops itself once the last
++     * widget is removed. A later provideGlance (widget added again) restarts it.
++     */
++    private fun ensureWatcher(context: Context) {
++        synchronized(LOCK) {
++            if (watcher?.isActive == true) return
++            watcher =
++                serviceScope.launch {
++                    stateFlow().collect {
++                        val ids = GlanceAppWidgetManager(context).getGlanceIds(LyricsWidget::class.java)
++                        if (ids.isEmpty()) {
++                            synchronized(LOCK) { watcher = null }
++                            throw kotlinx.coroutines.CancellationException("No lyrics widgets left")
++                        }
++                        ids.forEach { update(context, it) }
++                    }
++                }
++        }
++    }
++
++    private companion object {
++        val LOCK = Any()
++
++        @Volatile
++        var watcher: Job? = null
++    }
++}
+diff --git a/androidApp/src/main/java/com/maxrave/simpmusic/ui/widget/LyricsWidgetReceiver.kt b/androidApp/src/main/java/com/maxrave/simpmusic/ui/widget/LyricsWidgetReceiver.kt
+new file mode 100644
+index 0000000..5221852
+--- /dev/null
++++ b/androidApp/src/main/java/com/maxrave/simpmusic/ui/widget/LyricsWidgetReceiver.kt
+@@ -0,0 +1,8 @@
++package com.maxrave.simpmusic.ui.widget
++
++import androidx.glance.appwidget.GlanceAppWidget
++import androidx.glance.appwidget.GlanceAppWidgetReceiver
++
++class LyricsWidgetReceiver : GlanceAppWidgetReceiver() {
++    override val glanceAppWidget: GlanceAppWidget = LyricsWidget()
++}
+diff --git a/androidApp/src/main/java/com/maxrave/simpmusic/ui/widget/LyricsWidgetState.kt b/androidApp/src/main/java/com/maxrave/simpmusic/ui/widget/LyricsWidgetState.kt
+new file mode 100644
+index 0000000..556ef2c
+--- /dev/null
++++ b/androidApp/src/main/java/com/maxrave/simpmusic/ui/widget/LyricsWidgetState.kt
+@@ -0,0 +1,110 @@
++package com.maxrave.simpmusic.ui.widget
++
++import com.maxrave.domain.data.model.streams.TimeLine
++import com.maxrave.simpmusic.viewModel.NowPlayingScreenData
++
++/**
++ * Everything the lyrics widget draws, reduced to plain values.
++ *
++ * Equal states mean an identical widget, so the stream of these is run through
++ * distinctUntilChanged: the playback position ticks many times a second, but the widget is only
++ * re-rendered when the sung line (or the song) actually changes.
++ */
++internal data class LyricsWidgetState(
++    val title: String,
++    val artist: String,
++    val mode: Mode,
++    val previous: String? = null,
++    val current: String? = null,
++    val next: String? = null,
++) {
++    enum class Mode { NO_SONG, NO_LYRICS, UNSYNCED, SYNCED }
++
++    companion object {
++        val EMPTY = LyricsWidgetState(title = "", artist = "", mode = Mode.NO_SONG)
++    }
++}
++
++private const val NOTE = "♪"
++
++// Word-by-word (RICH_SYNCED) lyrics carry a <mm:ss.xx> stamp per word; the widget only shows
++// whole lines, so those stamps are replaced by a space and the whitespace collapsed.
++private val RICH_SYNC_TIMESTAMP_REGEX = Regex("""<\d{2}:\d{2}\.\d{2,3}>\s*""")
++private val WHITESPACE_REGEX = Regex("""\s+""")
++
++private fun String.cleanLine(): String =
++    replace(RICH_SYNC_TIMESTAMP_REGEX, " ")
++        .replace(WHITESPACE_REGEX, " ")
++        .trim()
++
++private class TimedLine(
++    val startMs: Long,
++    val text: String,
++)
++
++/** Index of the last line whose start is <= [nowMs]; -1 before the first line. [lines] is sorted. */
++private fun List<TimedLine>.activeIndexAt(nowMs: Long): Int {
++    var lo = 0
++    var hi = size - 1
++    var ans = -1
++    while (lo <= hi) {
++        val mid = (lo + hi) ushr 1
++        if (this[mid].startMs <= nowMs) {
++            ans = mid
++            lo = mid + 1
++        } else {
++            hi = mid - 1
++        }
++    }
++    return ans
++}
++
++/**
++ * [offsetMs] is the user's lyrics timing offset and is SUBTRACTED from the position, exactly as
++ * the in-app lyrics view does (Bluetooth buffering: at player position P the ear hears P - offset).
++ */
++internal fun buildLyricsWidgetState(
++    screen: NowPlayingScreenData,
++    timeline: TimeLine,
++    offsetMs: Int,
++): LyricsWidgetState {
++    if (screen.nowPlayingTitle.isBlank()) return LyricsWidgetState.EMPTY
++    val base =
++        LyricsWidgetState(
++            title = screen.nowPlayingTitle,
++            artist = screen.artistName,
++            mode = LyricsWidgetState.Mode.NO_LYRICS,
++        )
++
++    val lines = screen.lyricsData?.lyrics?.lines.orEmpty()
++    if (lines.isEmpty()) return base
++
++    val timed =
++        lines.mapNotNull { line ->
++            line.startTimeMs.toLongOrNull()?.let { TimedLine(it, line.words.cleanLine()) }
++        }
++    // An unsynced sheet still carries startTimeMs = "0" on every line; one distinct value cannot
++    // order anything (same rule the in-app lyrics view uses).
++    if (timed.distinctBy { it.startMs }.size <= 1) {
++        return base.copy(mode = LyricsWidgetState.Mode.UNSYNCED)
++    }
++    val sorted = timed.sortedBy { it.startMs }
++
++    val now = timeline.current - offsetMs
++    val index = if (now <= 0L) -1 else sorted.activeIndexAt(now)
++
++    val previous =
++        if (index > 0) sorted.subList(0, index).lastOrNull { it.text.isNotEmpty() }?.text else null
++    val next =
++        sorted.subList(index + 1, sorted.size).firstOrNull { it.text.isNotEmpty() }?.text
++    // Before the first line, or inside an instrumental gap (blank line): show a note, not nothing.
++    val current =
++        if (index < 0) NOTE else sorted[index].text.ifEmpty { NOTE }
++
++    return base.copy(
++        mode = LyricsWidgetState.Mode.SYNCED,
++        previous = previous,
++        current = current,
++        next = next,
++    )
++}
+diff --git a/androidApp/src/main/res/layout/widget_preview_lyrics.xml b/androidApp/src/main/res/layout/widget_preview_lyrics.xml
+new file mode 100644
+index 0000000..4082e09
+--- /dev/null
++++ b/androidApp/src/main/res/layout/widget_preview_lyrics.xml
+@@ -0,0 +1,38 @@
++<?xml version="1.0" encoding="utf-8"?>
++<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
++    android:layout_width="250dp"
++    android:layout_height="110dp"
++    android:background="@drawable/widget_preview_surface"
++    android:gravity="center_vertical"
++    android:orientation="vertical"
++    android:paddingHorizontal="16dp"
++    android:paddingVertical="12dp">
++
++    <TextView
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:alpha="0.45"
++        android:maxLines="1"
++        android:text="@string/widget_lyrics_preview_prev"
++        android:textColor="#FFFFFF"
++        android:textSize="13sp" />
++
++    <TextView
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:layout_marginVertical="4dp"
++        android:maxLines="2"
++        android:text="@string/widget_lyrics_preview_current"
++        android:textColor="#FFFFFF"
++        android:textSize="19sp"
++        android:textStyle="bold" />
++
++    <TextView
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:alpha="0.65"
++        android:maxLines="1"
++        android:text="@string/widget_lyrics_preview_next"
++        android:textColor="#FFFFFF"
++        android:textSize="13sp" />
++</LinearLayout>
+diff --git a/androidApp/src/main/res/values/widget_strings.xml b/androidApp/src/main/res/values/widget_strings.xml
+index 2155ce7..e9a9ee5 100644
+--- a/androidApp/src/main/res/values/widget_strings.xml
++++ b/androidApp/src/main/res/values/widget_strings.xml
+@@ -17,5 +17,13 @@
+     <string name="widget_insights_top_songs">Top songs · 30 days</string>
+     <string name="widget_insights_top_artists">Top artists · 30 days</string>
+     <string name="widget_recently_added">Recently added</string>
++    <string name="widget_lyrics_label">Synced lyrics</string>
++    <string name="widget_lyrics_description">The lyric line being sung, line by line in sync with the song</string>
++    <string name="widget_lyrics_no_song">Nothing playing</string>
++    <string name="widget_lyrics_none">No lyrics found for this song</string>
++    <string name="widget_lyrics_unsynced">These lyrics aren\'t synced to the song</string>
++    <string name="widget_lyrics_preview_prev">Previous line</string>
++    <string name="widget_lyrics_preview_current">The line being sung</string>
++    <string name="widget_lyrics_preview_next">Next line</string>
+     <string name="qs_tile_recognize_song">Recognize song</string>
+ </resources>
+diff --git a/androidApp/src/main/res/xml/lyrics_widget_info.xml b/androidApp/src/main/res/xml/lyrics_widget_info.xml
+new file mode 100644
+index 0000000..7e63bf0
+--- /dev/null
++++ b/androidApp/src/main/res/xml/lyrics_widget_info.xml
+@@ -0,0 +1,17 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!--
++  updatePeriodMillis is 0: the widget re-renders only when the sung lyric line changes
++  (see LyricsWidget), not on a timer.
++-->
++<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
++    android:description="@string/widget_lyrics_description"
++    android:previewLayout="@layout/widget_preview_lyrics"
++    android:resizeMode="horizontal|vertical"
++    android:targetCellWidth="4"
++    android:targetCellHeight="2"
++    android:minWidth="250dp"
++    android:minHeight="110dp"
++    android:minResizeWidth="180dp"
++    android:minResizeHeight="60dp"
++    android:updatePeriodMillis="0"
++    android:widgetCategory="home_screen" />

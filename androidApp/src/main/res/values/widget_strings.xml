@@ -17,5 +17,13 @@
     <string name="widget_insights_top_songs">Top songs · 30 days</string>
     <string name="widget_insights_top_artists">Top artists · 30 days</string>
     <string name="widget_recently_added">Recently added</string>
+    <string name="widget_lyrics_label">Synced lyrics</string>
+    <string name="widget_lyrics_description">The lyric line being sung, line by line in sync with the song</string>
+    <string name="widget_lyrics_no_song">Nothing playing</string>
+    <string name="widget_lyrics_none">No lyrics found for this song</string>
+    <string name="widget_lyrics_unsynced">These lyrics aren\'t synced to the song</string>
+    <string name="widget_lyrics_preview_prev">Previous line</string>
+    <string name="widget_lyrics_preview_current">The line being sung</string>
+    <string name="widget_lyrics_preview_next">Next line</string>
     <string name="qs_tile_recognize_song">Recognize song</string>
 </resources>
