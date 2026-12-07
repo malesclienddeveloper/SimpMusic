@@ -1,0 +1,39 @@
+name: tmp APK install test
+on:
+  push:
+    branches: ['tmp/apk-install-test']
+permissions:
+  actions: read
+jobs:
+  install:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download APKs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for n in full-x86_64 full-universal full-arm64-v8a; do
+            f=SimpMusic-$n-release.apk
+            id=$(gh api repos/$GITHUB_REPOSITORY/actions/runs/47767701198/artifacts -q ".artifacts[]|select(.name==\"$f\")|.id")
+            gh api repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip > $f
+            ls -l $f
+          done
+          BT=$ANDROID_HOME/build-tools/$(ls $ANDROID_HOME/build-tools | sort -V | tail -n 1)
+          $BT/aapt2 dump badging SimpMusic-full-arm64-v8a-release.apk | grep -E "^package|sdkVersion|targetSdk|native-code|testOnly"
+          $BT/apksigner verify SimpMusic-full-arm64-v8a-release.apk && echo SIGNATURE-OK
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          script: |
+            adb install SimpMusic-full-x86_64-release.apk 2>&1 | sed 's/^/RESULT x86_64: /'
+            adb uninstall com.maxrave.simpmusx
+            adb install SimpMusic-full-universal-release.apk 2>&1 | sed 's/^/RESULT universal: /'
+            adb shell monkey -p com.maxrave.simpmusx -c android.intent.category.LAUNCHER 1
+            sleep 20
+            adb shell pidof com.maxrave.simpmusx | sed 's/^/RESULT running pid: /'
