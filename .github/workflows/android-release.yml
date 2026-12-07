@@ -71,11 +71,33 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: ./build_and_sign_apk.sh --release --full
 
-      - name: Upload APK
-        uses: actions/upload-artifact@v4
+      - name: Upload arm64-v8a APK
+        uses: actions/upload-artifact@v7
         with:
-          name: app-full-release
-          path: androidApp/build/outputs/apk/release/*.apk
+          path: androidApp/build/outputs/apk/release/SimpMusic-full-arm64-v8a-release.apk
+          archive: false
+          if-no-files-found: error
+
+      - name: Upload armeabi-v7a APK
+        uses: actions/upload-artifact@v7
+        with:
+          path: androidApp/build/outputs/apk/release/SimpMusic-full-armeabi-v7a-release.apk
+          archive: false
+          if-no-files-found: error
+
+      - name: Upload x86_64 APK
+        uses: actions/upload-artifact@v7
+        with:
+          path: androidApp/build/outputs/apk/release/SimpMusic-full-x86_64-release.apk
+          archive: false
+          if-no-files-found: error
+
+      - name: Upload universal APK
+        uses: actions/upload-artifact@v7
+        with:
+          path: androidApp/build/outputs/apk/release/SimpMusic-full-universal-release.apk
+          archive: false
+          if-no-files-found: error
 
   # SimpMusic for vivo: androidApp under a package vivo's Origin Island follows (vivoAndroidApp),
   # Full build, arm64-v8a only, signed with the same key so the official-build check accepts it.
@@ -133,11 +155,12 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: ./build_and_sign_apk.sh --release --full --vivo
 
-      - name: Upload APK
-        uses: actions/upload-artifact@v4
+      - name: Upload vivo APK
+        uses: actions/upload-artifact@v7
         with:
-          name: app-vivo-release
-          path: vivoAndroidApp/build/outputs/apk/release/*.apk
+          path: vivoAndroidApp/build/outputs/apk/release/SimpMusic-full-vivo-*.apk
+          archive: false
+          if-no-files-found: error
 
   build-foss-release:
     name: Build foss release version
@@ -175,11 +198,33 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: ./build_and_sign_apk.sh --release --foss
 
-      - name: Upload APK
-        uses: actions/upload-artifact@v4
+      - name: Upload arm64-v8a APK
+        uses: actions/upload-artifact@v7
         with:
-          name: app-foss-release
-          path: androidApp/build/outputs/apk/release/*.apk
+          path: androidApp/build/outputs/apk/release/SimpMusic-foss-arm64-v8a-release.apk
+          archive: false
+          if-no-files-found: error
+
+      - name: Upload armeabi-v7a APK
+        uses: actions/upload-artifact@v7
+        with:
+          path: androidApp/build/outputs/apk/release/SimpMusic-foss-armeabi-v7a-release.apk
+          archive: false
+          if-no-files-found: error
+
+      - name: Upload x86_64 APK
+        uses: actions/upload-artifact@v7
+        with:
+          path: androidApp/build/outputs/apk/release/SimpMusic-foss-x86_64-release.apk
+          archive: false
+          if-no-files-found: error
+
+      - name: Upload universal APK
+        uses: actions/upload-artifact@v7
+        with:
+          path: androidApp/build/outputs/apk/release/SimpMusic-foss-universal-release.apk
+          archive: false
+          if-no-files-found: error
 
   # Conveyor cannot run without its signing key, so skip the desktop jobs when the
   # secret is not set. `secrets` is not readable from a job-level `if`.

@@ -270,7 +270,8 @@ class MainActivity : AppCompatActivity() {
         }
         viewModel.getLocation()
 
-        if (!BuildConfig.DEBUG) viewModel.checkOfficialBuild(packageName, signingCertSha256())
+        // This fork ships as com.maxrave.simpmusx with its own key, so the upstream
+        // official-build check (which would block the whole app) is not run.
         setContent {
             App(viewModel)
         }
