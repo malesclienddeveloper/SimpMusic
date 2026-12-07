@@ -55,7 +55,7 @@ jobs:
 
       - name: Update environment variables
         env:
-          BASE_64_SIGNING_KEY: ${{ secrets.BASE_64_SIGNING_KEY }}
+          BASE_64_SIGNING_KEY: ${{ secrets.BASE_64_SIGNING_KEY || secrets.SIGNING_KEY }}
         run:
           echo $BASE_64_SIGNING_KEY | base64 -d > simpmusic.jks
 
@@ -117,7 +117,7 @@ jobs:
 
       - name: Update environment variables
         env:
-          BASE_64_SIGNING_KEY: ${{ secrets.BASE_64_SIGNING_KEY }}
+          BASE_64_SIGNING_KEY: ${{ secrets.BASE_64_SIGNING_KEY || secrets.SIGNING_KEY }}
         run:
           echo $BASE_64_SIGNING_KEY | base64 -d > simpmusic.jks
 
@@ -159,7 +159,7 @@ jobs:
 
       - name: Update environment variables
         env:
-          BASE_64_SIGNING_KEY: ${{ secrets.BASE_64_SIGNING_KEY }}
+          BASE_64_SIGNING_KEY: ${{ secrets.BASE_64_SIGNING_KEY || secrets.SIGNING_KEY }}
         run:
           echo $BASE_64_SIGNING_KEY | base64 -d > simpmusic.jks
 
@@ -181,8 +181,26 @@ jobs:
           name: app-foss-release
           path: androidApp/build/outputs/apk/release/*.apk
 
+  # Conveyor cannot run without its signing key, so skip the desktop jobs when the
+  # secret is not set. `secrets` is not readable from a job-level `if`.
+  check-desktop-key:
+    runs-on: ubuntu-latest
+    outputs:
+      available: ${{ steps.check.outputs.available }}
+    steps:
+      - id: check
+        env:
+          HAS_KEY: ${{ secrets.CONVEYOR_SIGNING_KEY != '' }}
+        run: |
+          echo "available=$HAS_KEY" >> "$GITHUB_OUTPUT"
+          if [ "$HAS_KEY" != "true" ]; then
+            echo "::warning::CONVEYOR_SIGNING_KEY is not set, desktop packages are skipped"
+          fi
+
   build-desktop-packages:
     name: Build desktop packages (AppImage + Mac zip + Windows msix)
+    needs: check-desktop-key
+    if: needs.check-desktop-key.outputs.available == 'true'
     runs-on: ubuntu-22.04
     defaults:
       run:
